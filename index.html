@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Sofai AI Interior Studio</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body data-current-step="scan">
+    <main class="app-shell">
+      <aside class="sidebar" aria-label="Sofai setup">
+        <div class="brand">
+          <span class="brand-mark">S</span>
+          <div>
+            <h1>Sofai</h1>
+            <p>AI interior studio</p>
+          </div>
+        </div>
+
+        <nav class="steps" aria-label="Design journey">
+          <button class="step is-active" data-step="scan"><span>1</span>Your Room</button>
+          <button class="step" data-step="design"><span>2</span>Design Brief</button>
+          <button class="step" data-step="edit"><span>3</span>Edit</button>
+          <button class="step" data-step="buy"><span>4</span>Buy</button>
+        </nav>
+
+        <section class="panel" data-panel="scan">
+          <h2>Scan Empty Room</h2>
+          <label class="drop-zone">
+            <input id="roomUpload" type="file" accept="image/*,video/*" />
+            <span class="camera-icon" aria-hidden="true"></span>
+            <strong>Camera scan or upload</strong>
+            <small>Start with an empty room photo, LiDAR scan, or walkthrough video.</small>
+          </label>
+          <div class="scan-readout">
+            <span>Walls detected</span><b id="wallsMetric">4</b>
+            <span>Light sources</span><b id="lightMetric">2</b>
+            <span>Empty floor</span><b id="spaceMetric">64%</b>
+          </div>
+        </section>
+
+        <section class="panel" data-panel="design" hidden>
+          <h2>Design Brief</h2>
+          <label>Budget <output id="budgetOut">$2,500</output></label>
+          <input id="budget" type="range" min="800" max="8000" value="2500" step="100" />
+          <label>Room type</label>
+          <select id="roomType">
+            <option>Living room</option>
+            <option>Bedroom</option>
+            <option>Home office</option>
+            <option>Studio apartment</option>
+          </select>
+          <label>Must keep</label>
+          <input id="keepItems" type="text" value="TV, oak floor, plants" />
+          <div class="toggles">
+            <label><input id="petSafe" type="checkbox" checked /> Pet safe</label>
+            <label><input id="rentalSafe" type="checkbox" checked /> Rental safe</label>
+          </div>
+          <hr class="panel-rule" />
+          <label class="drop-zone compact">
+            <input id="inspoUpload" type="file" accept="image/*,video/*" multiple />
+            <strong>Drag in inspiration</strong>
+            <small id="inspoCount">Pinterest, TikTok, Instagram, or saved files</small>
+          </label>
+          <label>Style direction</label>
+          <select id="style">
+            <option>Warm Scandinavian</option>
+            <option>Quiet luxury</option>
+            <option>Japandi calm</option>
+            <option>Colorful eclectic</option>
+            <option>Modern organic</option>
+          </select>
+          <label>Extra style notes</label>
+          <textarea id="styleNotes">soft textures, real wood, hidden storage, not too beige</textarea>
+          <hr class="panel-rule" />
+          <div class="ai-card">
+            <span class="spark"></span>
+            <p id="aiSummary">Ready to generate a room plan from your scan, budget, and inspiration.</p>
+          </div>
+        </section>
+
+        <section class="panel" data-panel="edit" hidden>
+          <h2>Review Generated Room</h2>
+          <div class="ai-card">
+            <span class="spark"></span>
+            <p>Click any furniture item in the generated 3D room to see alternatives that fit your budget, style, and room scan.</p>
+          </div>
+        </section>
+
+        <section class="panel" data-panel="buy" hidden>
+          <h2>Buy The Interior</h2>
+          <div class="cart-total">
+            <span>Estimated total</span>
+            <b id="cartTotal">$0</b>
+          </div>
+          <div id="buyList" class="buy-list"></div>
+        </section>
+
+        <div class="journey-actions">
+          <button id="backStep" type="button">Back</button>
+          <button id="nextStep" type="button">Next</button>
+        </div>
+      </aside>
+
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <p class="eyebrow">AI matched room plan</p>
+            <h2 id="planTitle">Warm Scandinavian living room</h2>
+          </div>
+          <div class="status-pill"><span></span><strong id="fitScore">92%</strong> fit</div>
+        </header>
+
+        <section class="viewer">
+          <div class="generated-photo">
+            <img src="assets/generated-room-preview.png" alt="AI generated warm living room interior preview" />
+          </div>
+          <div class="room-stage" data-view="front" aria-label="Generated 3D room">
+            <div class="view-controls" aria-label="View room from different perspectives">
+              <button class="view-button is-selected" data-view="front">Front</button>
+              <button class="view-button" data-view="left">Left</button>
+              <button class="view-button" data-view="top">Top</button>
+            </div>
+            <div class="selected-item" id="selectedItem">Click furniture in the 3D room to change it.</div>
+            <div class="option-panel" id="optionPanel" hidden>
+              <header>
+                <div>
+                  <p class="eyebrow">Fits your metrics</p>
+                  <h3 id="optionTitle">Furniture options</h3>
+                </div>
+                <button id="closeOptions" aria-label="Close furniture options">x</button>
+              </header>
+              <div id="optionList" class="option-list"></div>
+            </div>
+            <div class="room" id="roomModel">
+              <div class="wall back"></div>
+              <div class="wall side"></div>
+              <div class="floor"></div>
+              <div class="window-scene"><span></span></div>
+              <div class="art art-one"></div>
+              <div class="art art-two"></div>
+              <button class="rug item" data-zone="rug" aria-label="Change rug"><span></span></button>
+              <button class="sofa item" data-zone="sofa" aria-label="Change sofa">
+                <span class="sofa-base"></span>
+                <span class="sofa-back"></span>
+                <span class="cushion c1"></span>
+                <span class="cushion c2"></span>
+                <span class="cushion c3"></span>
+                <span class="pillow p1"></span>
+                <span class="pillow p2"></span>
+              </button>
+              <button class="table item" data-zone="table" aria-label="Change coffee table">
+                <span class="table-top"></span>
+                <span class="table-leg l1"></span>
+                <span class="table-leg l2"></span>
+              </button>
+              <button class="console item" data-zone="console" aria-label="Change TV console">
+                <span class="tv"></span>
+                <span class="console-door d1"></span>
+                <span class="console-door d2"></span>
+              </button>
+              <button class="chair item" data-zone="chair" aria-label="Change chair"><span></span></button>
+              <button class="lamp item" data-zone="lamp" aria-label="Change lamp">
+                <span class="lamp-shade"></span>
+                <span class="lamp-stem"></span>
+                <span class="lamp-base"></span>
+              </button>
+              <button class="plant item" data-zone="plant" aria-label="Change plant">
+                <span class="pot"></span>
+                <span class="leaf leaf-one"></span>
+                <span class="leaf leaf-two"></span>
+                <span class="leaf leaf-three"></span>
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <section class="bottom-dock">
+          <div class="ai-output">
+            <p class="eyebrow">AI design brief</p>
+            <p id="designBrief">Scan a room, add one design brief, then generate a shoppable 3D interior.</p>
+          </div>
+          <div class="products" id="products"></div>
+        </section>
+      </section>
+    </main>
+
+    <script src="app.js"></script>
+  </body>
+</html>
