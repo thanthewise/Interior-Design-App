@@ -118,6 +118,8 @@ const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "
 
 const steps = [...document.querySelectorAll(".step")];
 const panels = [...document.querySelectorAll("[data-panel]")];
+const appShell = document.querySelector(".app-shell");
+const sidebar = document.querySelector(".sidebar");
 const budget = document.querySelector("#budget");
 const budgetOut = document.querySelector("#budgetOut");
 const roomType = document.querySelector("#roomType");
@@ -144,6 +146,27 @@ const nextStep = document.querySelector("#nextStep");
 const stepOrder = ["scan", "design", "edit", "buy"];
 let room3d = null;
 
+function getDesignState() {
+  const budgetValue = Number(budget.value);
+  const roomValue = roomType.value.toLowerCase();
+  const styleValue = style.value.toLowerCase();
+  const keepValue = keepItems.value.toLowerCase();
+  const inspoCount = document.querySelector("#inspoUpload").files.length;
+  return {
+    budget: budgetValue,
+    budgetTier: budgetValue >= 5200 ? "premium" : budgetValue >= 2400 ? "balanced" : "starter",
+    roomType: roomValue,
+    style: styleValue,
+    keep: keepValue,
+    inspoCount,
+    keepsPlants: keepValue.includes("plant") && !keepValue.includes("no plant"),
+    keepsTv: keepValue.includes("tv"),
+    keepsWood: keepValue.includes("wood") || keepValue.includes("oak"),
+    rentalSafe: document.querySelector("#rentalSafe").checked,
+    petSafe: document.querySelector("#petSafe").checked,
+  };
+}
+
 async function initRoom3D() {
   if (!roomCanvas) return;
 
@@ -153,6 +176,9 @@ async function initRoom3D() {
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
 
     const scene = new THREE.Scene();
     scene.background = new THREE.Color("#f6f0e8");
@@ -162,6 +188,9 @@ async function initRoom3D() {
     const pointer = new THREE.Vector2();
     const selectable = [];
     const zoneMaterials = {};
+    const roomSurfaces = {};
+    const furnitureGroups = {};
+    const detailGroups = {};
     let targetCamera = new THREE.Vector3(5.8, 4.4, 7.4);
     let targetLookAt = new THREE.Vector3(0, 1.05, 0);
 
@@ -172,8 +201,36 @@ async function initRoom3D() {
     sun.shadow.mapSize.set(2048, 2048);
     scene.add(sun);
 
-    const makeMat = (color, roughness = 0.72, metalness = 0.04) =>
-      new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const makeTexture = (base, line, mode = "fabric") => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 128;
+      canvas.height = 128;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = base;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.strokeStyle = line;
+      ctx.globalAlpha = 0.24;
+      if (mode === "wood") {
+        for (let y = 10; y < 128; y += 18) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.bezierCurveTo(34, y - 5, 82, y + 8, 128, y - 2);
+          ctx.stroke();
+        }
+      } else {
+        for (let x = 0; x < 128; x += 9) {
+          ctx.fillRect(x, 0, 1, 128);
+          ctx.fillRect(0, x, 128, 1);
+        }
+      }
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.wrapS = THREE.RepeatWrapping;
+      texture.wrapT = THREE.RepeatWrapping;
+      texture.repeat.set(mode === "wood" ? 5 : 2, mode === "wood" ? 3 : 2);
+      return texture;
+    };
+    const makeMat = (color, roughness = 0.72, metalness = 0.04, map = null) =>
+      new THREE.MeshStandardMaterial({ color, roughness, metalness, map });
     const setShadow = (mesh) => {
       mesh.castShadow = true;
       mesh.receiveShadow = true;
@@ -188,22 +245,69 @@ async function initRoom3D() {
       return object;
     };
 
-    const floorMat = makeMat("#d3af7a", 0.86);
+    const floorMat = makeMat("#d3af7a", 0.86, 0.02, makeTexture("#d3af7a", "#7e5937", "wood"));
     const floor = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.12, 5.2), floorMat));
     floor.position.set(0, -0.06, 0);
     scene.add(floor);
+    roomSurfaces.floor = floorMat;
 
-    const backWall = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 3.4, 0.16), makeMat("#f1e9dc", 0.9)));
+    const plankMat = makeMat("#c69b67", 0.82);
+    roomSurfaces.planks = plankMat;
+    for (let x = -3.55; x <= 3.55; x += 0.42) {
+      const plank = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.014, 5.04), plankMat));
+      plank.position.set(x, 0.012, 0);
+      scene.add(plank);
+    }
+    for (let z = -2.15; z <= 2.15; z += 0.72) {
+      const seam = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.45, 0.012, 0.014), plankMat));
+      seam.position.set(0, 0.016, z);
+      scene.add(seam);
+    }
+
+    const backWallMat = makeMat("#f1e9dc", 0.9);
+    const backWall = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 3.4, 0.16), backWallMat));
     backWall.position.set(0, 1.7, -2.55);
     scene.add(backWall);
+    roomSurfaces.backWall = backWallMat;
 
-    const sideWall = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.4, 5.2), makeMat("#dce8df", 0.88)));
+    const sideWallMat = makeMat("#dce8df", 0.88);
+    const sideWall = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.4, 5.2), sideWallMat));
     sideWall.position.set(3.9, 1.7, 0);
     scene.add(sideWall);
+    roomSurfaces.sideWall = sideWallMat;
 
-    const baseboard = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.14, 0.12), makeMat("#b28a5d", 0.75)));
+    const trimMat = makeMat("#b28a5d", 0.75);
+    const baseboard = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.14, 0.12), trimMat));
     baseboard.position.set(0, 0.16, -2.42);
     scene.add(baseboard);
+    roomSurfaces.trim = trimMat;
+
+    const sideBaseboard = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 5.1), trimMat));
+    sideBaseboard.position.set(3.76, 0.16, 0);
+    scene.add(sideBaseboard);
+
+    detailGroups.decor = new THREE.Group();
+    detailGroups.premium = new THREE.Group();
+    detailGroups.roomSpecific = new THREE.Group();
+    scene.add(detailGroups.decor, detailGroups.premium, detailGroups.roomSpecific);
+
+    const shelfMat = makeMat("#d9c4a4", 0.72);
+    const shelf = setShadow(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.08, 0.18), shelfMat));
+    shelf.position.set(-2.15, 1.62, -2.34);
+    detailGroups.decor.add(shelf);
+    [-2.55, -2.24, -1.96].forEach((x, index) => {
+      const book = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.32 + index * 0.04, 0.16), makeMat(["#bf6f4c", "#8d9b7f", "#d9ba67"][index], 0.7)));
+      book.position.set(x, 1.84 + index * 0.02, -2.23);
+      detailGroups.decor.add(book);
+    });
+
+    const pendant = new THREE.Group();
+    const cord = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 12), makeMat("#2b2725", 0.45)));
+    cord.position.set(0.9, 3.0, -0.2);
+    const shade = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.42, 0.32, 32), makeMat("#f1dfb8", 0.58)));
+    shade.position.set(0.9, 2.48, -0.2);
+    pendant.add(cord, shade);
+    detailGroups.premium.add(pendant);
 
     const windowFrame = new THREE.Group();
     const glass = setShadow(new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.05, 0.05), makeMat("#bedbe6", 0.35)));
@@ -227,7 +331,7 @@ async function initRoom3D() {
     function addSofa() {
       const zone = "sofa";
       const group = new THREE.Group();
-      const mat = makeMat(activeProduct(zone).color, 0.82);
+      const mat = makeMat(activeProduct(zone).color, 0.88, 0.02, makeTexture("#ffffff", "#8f8f8f", "fabric"));
       zoneMaterials[zone] = [mat];
       const base = setShadow(new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.52, 0.82), mat));
       base.position.set(0, 0.55, 0);
@@ -245,6 +349,7 @@ async function initRoom3D() {
       pillowB.position.set(-0.46, 1.05, -0.26);
       group.add(pillowA, pillowB);
       group.position.set(-0.75, 0, -0.15);
+      furnitureGroups[zone] = group;
       return tagZone(group, zone);
     }
 
@@ -264,6 +369,7 @@ async function initRoom3D() {
         });
       });
       group.position.set(0.1, 0, 1.15);
+      furnitureGroups[zone] = group;
       return tagZone(group, zone);
     }
 
@@ -278,13 +384,14 @@ async function initRoom3D() {
       tv.position.set(0, 1.12, -0.08);
       group.add(cabinet, tv);
       group.position.set(0.85, 0, -1.85);
+      furnitureGroups[zone] = group;
       return tagZone(group, zone);
     }
 
     function addChair() {
       const zone = "chair";
       const group = new THREE.Group();
-      const mat = makeMat(activeProduct(zone).color, 0.78);
+      const mat = makeMat(activeProduct(zone).color, 0.86, 0.02, makeTexture("#ffffff", "#8f8f8f", "fabric"));
       zoneMaterials[zone] = [mat];
       const seat = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.48, 0.72), mat));
       seat.position.set(0, 0.5, 0);
@@ -293,16 +400,18 @@ async function initRoom3D() {
       group.add(seat, back);
       group.rotation.y = -0.34;
       group.position.set(1.78, 0, 0.72);
+      furnitureGroups[zone] = group;
       return tagZone(group, zone);
     }
 
     function addRug() {
       const zone = "rug";
-      const mat = makeMat(activeProduct(zone).color, 0.94);
+      const mat = makeMat(activeProduct(zone).color, 0.96, 0.01, makeTexture("#ffffff", "#9a9a9a", "fabric"));
       zoneMaterials[zone] = [mat];
       const rug = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 0.035, 64), mat));
       rug.scale.z = 0.54;
       rug.position.set(-0.06, 0.035, 0.82);
+      furnitureGroups[zone] = rug;
       return tagZone(rug, zone);
     }
 
@@ -319,6 +428,7 @@ async function initRoom3D() {
       base.position.set(0, 0.06, 0);
       group.add(stem, shade, base);
       group.position.set(2.65, 0, -0.3);
+      furnitureGroups[zone] = group;
       return tagZone(group, zone);
     }
 
@@ -338,6 +448,7 @@ async function initRoom3D() {
         group.add(leaf);
       });
       group.position.set(-2.05, 0, 0.3);
+      furnitureGroups[zone] = group;
       return tagZone(group, zone);
     }
 
@@ -358,6 +469,85 @@ async function initRoom3D() {
         top: [0.2, 8.8, 0.65],
       };
       targetCamera = new THREE.Vector3(...views[view]);
+    }
+
+    function applyBriefToRoom() {
+      const state = getDesignState();
+      const palettes = {
+        "warm scandinavian": { wall: "#f1e9dc", side: "#dce8df", floor: "#d3af7a", trim: "#b28a5d", accent: "#8d9b7f" },
+        "quiet luxury": { wall: "#ebe4db", side: "#d6d2cb", floor: "#b89463", trim: "#7b6047", accent: "#9f5f3f" },
+        "japandi calm": { wall: "#eee7dc", side: "#d7ded4", floor: "#c69c69", trim: "#80694f", accent: "#8a967d" },
+        "colorful eclectic": { wall: "#f5e7d9", side: "#d5e2df", floor: "#d0a066", trim: "#b96e4a", accent: "#466d80" },
+        "modern organic": { wall: "#efe9df", side: "#d7e3d9", floor: "#c8a16d", trim: "#89694d", accent: "#78947d" },
+      };
+      const palette = palettes[state.style] || palettes["warm scandinavian"];
+
+      scene.background.set(state.budgetTier === "premium" ? "#f8f5ef" : "#f6f0e8");
+      roomSurfaces.backWall.color.set(palette.wall);
+      roomSurfaces.sideWall.color.set(palette.side);
+      roomSurfaces.floor.color.set(state.keepsWood ? palette.floor : "#c7b8a1");
+      roomSurfaces.planks.color.set(state.keepsWood ? "#b98654" : "#aaa093");
+      roomSurfaces.trim.color.set(state.rentalSafe ? "#d8c5a5" : palette.trim);
+      sun.intensity = state.budgetTier === "premium" ? 3.25 : state.budgetTier === "balanced" ? 2.75 : 2.35;
+      detailGroups.premium.visible = state.budgetTier !== "starter";
+      detailGroups.decor.visible = state.inspoCount > 0 || state.budgetTier === "premium";
+      furnitureGroups.plant.visible = state.keepsPlants || state.style.includes("organic") || state.style.includes("japandi");
+      furnitureGroups.console.visible = state.keepsTv || !state.roomType.includes("bedroom");
+
+      const layouts = {
+        "living room": {
+          sofa: [-0.75, 0, -0.15, 0, 1, 1, 1],
+          table: [0.1, 0, 1.15, 0, 1, 1, 1],
+          console: [0.85, 0, -1.85, 0, 1, 1, 1],
+          chair: [1.78, 0, 0.72, -0.34, 1, 1, 1],
+          rug: [-0.06, 0.035, 0.82, 0, 1, 1, 0.54],
+          lamp: [2.65, 0, -0.3, 0, 1, 1, 1],
+          plant: [-2.05, 0, 0.3, 0, 1, 1, 1],
+        },
+        "bedroom": {
+          sofa: [-0.55, 0, -0.25, 0, 1.08, 1, 1.42],
+          table: [0.9, 0, 0.65, 0, 0.72, 0.9, 0.72],
+          console: [1.35, 0, -1.88, 0, 0.78, 0.9, 0.82],
+          chair: [2.18, 0, 0.78, -0.55, 0.86, 0.92, 0.86],
+          rug: [-0.32, 0.035, 0.86, 0, 1.05, 1, 0.72],
+          lamp: [1.62, 0, 0.08, 0, 0.82, 0.92, 0.82],
+          plant: [-2.18, 0, -0.1, 0, 0.86, 0.86, 0.86],
+        },
+        "home office": {
+          sofa: [-1.45, 0, -0.6, 0.12, 0.72, 0.9, 0.82],
+          table: [0.5, 0, 0.25, 0, 1.35, 0.92, 0.72],
+          console: [0.92, 0, -1.9, 0, 1.08, 1, 0.78],
+          chair: [0.62, 0, 0.92, 3.05, 0.9, 0.94, 0.9],
+          rug: [0.08, 0.035, 0.78, 0, 0.9, 1, 0.5],
+          lamp: [2.55, 0, 0.2, 0, 0.94, 1, 0.94],
+          plant: [-2.1, 0, 0.82, 0, 0.9, 0.9, 0.9],
+        },
+        "studio apartment": {
+          sofa: [-1.05, 0, -0.42, 0.05, 0.92, 1, 0.86],
+          table: [0.16, 0, 0.95, 0, 0.84, 1, 0.72],
+          console: [1.05, 0, -1.88, 0, 0.82, 1, 0.82],
+          chair: [2.0, 0, 0.44, -0.55, 0.78, 0.9, 0.78],
+          rug: [-0.18, 0.035, 0.68, 0, 0.86, 1, 0.48],
+          lamp: [2.72, 0, -0.2, 0, 0.78, 0.88, 0.78],
+          plant: [-2.25, 0, 0.36, 0, 0.76, 0.82, 0.76],
+        },
+      };
+      const layout = layouts[state.roomType] || layouts["living room"];
+      Object.entries(layout).forEach(([zone, values]) => {
+        const object = furnitureGroups[zone];
+        if (!object) return;
+        const [x, y, z, rotY, sx, sy, sz] = values;
+        object.position.set(x, y, z);
+        object.rotation.y = rotY;
+        object.scale.set(sx, sy, sz);
+      });
+
+      if (selected.sofa === 1) furnitureGroups.sofa.scale.multiply(new THREE.Vector3(1.04, 1.08, 1.04));
+      if (selected.chair === 1) furnitureGroups.chair.scale.multiply(new THREE.Vector3(1.06, 0.96, 1.02));
+      if (selected.table === 1) furnitureGroups.table.scale.multiply(new THREE.Vector3(0.82, 1.05, 0.82));
+      if (selected.rug === 1) furnitureGroups.rug.scale.multiply(new THREE.Vector3(1.1, 1, 1.14));
+      if (state.petSafe) furnitureGroups.rug.scale.multiply(new THREE.Vector3(0.92, 1, 0.92));
+      updateColors();
     }
 
     function updateColors() {
@@ -388,12 +578,12 @@ async function initRoom3D() {
 
     resize();
     setView(roomStage.dataset.view || "front");
-    updateColors();
+    applyBriefToRoom();
     roomStage.classList.add("has-3d");
     window.addEventListener("resize", resize);
     requestAnimationFrame(animate);
 
-    room3d = { resize, setView, updateColors };
+    room3d = { resize, setView, updateColors, applyBriefToRoom };
   } catch (error) {
     console.warn("3D room fallback active:", error);
     roomStage.classList.remove("has-3d");
@@ -435,7 +625,7 @@ function renderProducts() {
 
   cartTotal.textContent = currency.format(getTotal());
   renderBuyList();
-  if (room3d) room3d.updateColors();
+  if (room3d) room3d.applyBriefToRoom();
 }
 
 function renderBuyList() {
@@ -542,10 +732,20 @@ function writeBrief() {
   const text = `Sofai plan: ${style.value} for a ${roomType.value.toLowerCase()}, based on ${inspiration}, keeping ${keepItems.value}. The selected real-product package is ${budgetLine} at ${currency.format(total)}.`;
   designBrief.textContent = text;
   aiSummary.textContent = `${text} Swap any product to rebalance cost, color, or layout fit.`;
+  if (room3d) room3d.applyBriefToRoom();
+}
+
+function placeJourneyActions(name) {
+  if (name === "edit") {
+    appShell.appendChild(document.querySelector(".journey-actions"));
+    return;
+  }
+  sidebar.appendChild(document.querySelector(".journey-actions"));
 }
 
 function activateStep(name) {
   document.body.dataset.currentStep = name;
+  placeJourneyActions(name);
   steps.forEach((step) => step.classList.toggle("is-active", step.dataset.step === name));
   panels.forEach((panel) => {
     panel.hidden = panel.dataset.panel !== name;
@@ -553,7 +753,7 @@ function activateStep(name) {
   const index = stepOrder.indexOf(name);
   backStep.disabled = index === 0;
   nextStep.disabled = index === stepOrder.length - 1;
-  nextStep.textContent = name === "design" ? "Generate" : name === "edit" ? "Buy" : "Next";
+  nextStep.textContent = name === "design" ? "Generate" : "Next";
   if (name === "edit" && room3d) requestAnimationFrame(room3d.resize);
   requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
 }
@@ -588,7 +788,9 @@ budget.addEventListener("input", () => {
   writeBrief();
 });
 
-[roomType, keepItems, style, styleNotes].forEach((field) => field.addEventListener("input", writeBrief));
+[roomType, keepItems, style, styleNotes, document.querySelector("#petSafe"), document.querySelector("#rentalSafe")].forEach((field) =>
+  field.addEventListener("input", writeBrief)
+);
 
 document.querySelector("#roomUpload").addEventListener("change", (event) => {
   const hasFile = event.target.files.length > 0;

@@ -45,9 +45,17 @@ body:not([data-current-step="edit"]) .journey-actions {
   margin-top: 0;
 }
 
-body[data-current-step="edit"] [data-panel="edit"],
-body[data-current-step="edit"] .journey-actions {
+body[data-current-step="edit"] [data-panel="edit"] {
   display: none;
+}
+
+body[data-current-step="edit"] .journey-actions {
+  width: min(100%, 520px);
+  margin: 18px auto 0;
+}
+
+body[data-current-step="edit"] .workspace {
+  padding-bottom: 18px;
 }
 
 body[data-current-step="buy"] .journey-actions {
