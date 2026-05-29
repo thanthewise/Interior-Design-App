@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Sofai AI Interior Studio</title>
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="styles.css?v=7" />
   </head>
   <body data-current-step="scan">
     <main class="app-shell">
@@ -116,6 +116,7 @@
             <img src="assets/generated-room-preview.png" alt="AI generated warm living room interior preview" />
           </div>
           <div class="room-stage" data-view="front" aria-label="Generated 3D room">
+            <canvas id="roomCanvas" class="room-canvas" aria-label="Interactive generated 3D room"></canvas>
             <div class="view-controls" aria-label="View room from different perspectives">
               <button class="view-button is-selected" data-view="front">Front</button>
               <button class="view-button" data-view="left">Left</button>
@@ -185,6 +186,6 @@
       </section>
     </main>
 
-    <script src="app.js"></script>
+    <script src="app.js?v=2"></script>
   </body>
 </html>

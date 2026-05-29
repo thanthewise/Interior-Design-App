@@ -132,6 +132,7 @@ const aiSummary = document.querySelector("#aiSummary");
 const fitScore = document.querySelector("#fitScore");
 const cartTotal = document.querySelector("#cartTotal");
 const roomStage = document.querySelector(".room-stage");
+const roomCanvas = document.querySelector("#roomCanvas");
 const selectedItem = document.querySelector("#selectedItem");
 const optionPanel = document.querySelector("#optionPanel");
 const optionTitle = document.querySelector("#optionTitle");
@@ -141,6 +142,263 @@ const generateBtn = document.querySelector("#generateBtn");
 const backStep = document.querySelector("#backStep");
 const nextStep = document.querySelector("#nextStep");
 const stepOrder = ["scan", "design", "edit", "buy"];
+let room3d = null;
+
+async function initRoom3D() {
+  if (!roomCanvas) return;
+
+  try {
+    const THREE = await import("https://unpkg.com/three@0.160.0/build/three.module.js");
+    const renderer = new THREE.WebGLRenderer({ canvas: roomCanvas, antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color("#f6f0e8");
+
+    const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 100);
+    const raycaster = new THREE.Raycaster();
+    const pointer = new THREE.Vector2();
+    const selectable = [];
+    const zoneMaterials = {};
+    let targetCamera = new THREE.Vector3(5.8, 4.4, 7.4);
+    let targetLookAt = new THREE.Vector3(0, 1.05, 0);
+
+    scene.add(new THREE.HemisphereLight("#fff8eb", "#b9c7bd", 1.6));
+    const sun = new THREE.DirectionalLight("#fff4dc", 2.8);
+    sun.position.set(-4, 7, 5);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    scene.add(sun);
+
+    const makeMat = (color, roughness = 0.72, metalness = 0.04) =>
+      new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    const setShadow = (mesh) => {
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      return mesh;
+    };
+    const tagZone = (object, zone) => {
+      object.userData.zone = zone;
+      object.traverse((child) => {
+        child.userData.zone = zone;
+        if (child.isMesh) selectable.push(child);
+      });
+      return object;
+    };
+
+    const floorMat = makeMat("#d3af7a", 0.86);
+    const floor = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.12, 5.2), floorMat));
+    floor.position.set(0, -0.06, 0);
+    scene.add(floor);
+
+    const backWall = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 3.4, 0.16), makeMat("#f1e9dc", 0.9)));
+    backWall.position.set(0, 1.7, -2.55);
+    scene.add(backWall);
+
+    const sideWall = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.16, 3.4, 5.2), makeMat("#dce8df", 0.88)));
+    sideWall.position.set(3.9, 1.7, 0);
+    scene.add(sideWall);
+
+    const baseboard = setShadow(new THREE.Mesh(new THREE.BoxGeometry(7.8, 0.14, 0.12), makeMat("#b28a5d", 0.75)));
+    baseboard.position.set(0, 0.16, -2.42);
+    scene.add(baseboard);
+
+    const windowFrame = new THREE.Group();
+    const glass = setShadow(new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.05, 0.05), makeMat("#bedbe6", 0.35)));
+    glass.position.set(1.75, 2.1, -2.44);
+    windowFrame.add(glass);
+    const mullion = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.05, 1.05, 0.08), makeMat("#fbfaf3", 0.55)));
+    mullion.position.set(1.75, 2.1, -2.39);
+    windowFrame.add(mullion);
+    scene.add(windowFrame);
+
+    const addArt = (x, y, w, h, color) => {
+      const frame = setShadow(new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.08), makeMat("#fbfaf3", 0.7)));
+      frame.position.set(x, y, -2.38);
+      const print = setShadow(new THREE.Mesh(new THREE.BoxGeometry(w * 0.72, h * 0.72, 0.09), makeMat(color, 0.82)));
+      print.position.set(x, y, -2.32);
+      scene.add(frame, print);
+    };
+    addArt(-1.35, 2.1, 0.52, 0.78, "#6f8790");
+    addArt(-0.75, 2.0, 0.42, 0.62, "#91a78f");
+
+    function addSofa() {
+      const zone = "sofa";
+      const group = new THREE.Group();
+      const mat = makeMat(activeProduct(zone).color, 0.82);
+      zoneMaterials[zone] = [mat];
+      const base = setShadow(new THREE.Mesh(new THREE.BoxGeometry(2.65, 0.52, 0.82), mat));
+      base.position.set(0, 0.55, 0);
+      const back = setShadow(new THREE.Mesh(new THREE.BoxGeometry(2.72, 0.74, 0.22), mat));
+      back.position.set(0, 0.86, -0.42);
+      group.add(base, back);
+      [-0.88, 0, 0.88].forEach((x) => {
+        const cushion = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.16, 0.68), makeMat("#a9b79f", 0.86)));
+        cushion.position.set(x, 0.86, 0.05);
+        group.add(cushion);
+      });
+      const pillowA = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.28, 0.12), makeMat("#efd37b", 0.75)));
+      pillowA.position.set(-0.9, 1.05, -0.26);
+      const pillowB = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.28, 0.12), makeMat("#d48668", 0.75)));
+      pillowB.position.set(-0.46, 1.05, -0.26);
+      group.add(pillowA, pillowB);
+      group.position.set(-0.75, 0, -0.15);
+      return tagZone(group, zone);
+    }
+
+    function addTable() {
+      const zone = "table";
+      const group = new THREE.Group();
+      const mat = makeMat(activeProduct(zone).color, 0.62);
+      zoneMaterials[zone] = [mat];
+      const top = setShadow(new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.16, 0.66), mat));
+      top.position.set(0, 0.52, 0);
+      group.add(top);
+      [-0.42, 0.42].forEach((x) => {
+        [-0.22, 0.22].forEach((z) => {
+          const leg = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.42, 0.08), makeMat("#4c3325", 0.65)));
+          leg.position.set(x, 0.24, z);
+          group.add(leg);
+        });
+      });
+      group.position.set(0.1, 0, 1.15);
+      return tagZone(group, zone);
+    }
+
+    function addConsole() {
+      const zone = "console";
+      const group = new THREE.Group();
+      const mat = makeMat(activeProduct(zone).color, 0.68);
+      zoneMaterials[zone] = [mat];
+      const cabinet = setShadow(new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.52, 0.42), mat));
+      cabinet.position.set(0, 0.45, 0);
+      const tv = setShadow(new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.82, 0.08), makeMat("#222b2c", 0.5)));
+      tv.position.set(0, 1.12, -0.08);
+      group.add(cabinet, tv);
+      group.position.set(0.85, 0, -1.85);
+      return tagZone(group, zone);
+    }
+
+    function addChair() {
+      const zone = "chair";
+      const group = new THREE.Group();
+      const mat = makeMat(activeProduct(zone).color, 0.78);
+      zoneMaterials[zone] = [mat];
+      const seat = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.48, 0.72), mat));
+      seat.position.set(0, 0.5, 0);
+      const back = setShadow(new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.82, 0.18), mat));
+      back.position.set(0, 0.95, -0.35);
+      group.add(seat, back);
+      group.rotation.y = -0.34;
+      group.position.set(1.78, 0, 0.72);
+      return tagZone(group, zone);
+    }
+
+    function addRug() {
+      const zone = "rug";
+      const mat = makeMat(activeProduct(zone).color, 0.94);
+      zoneMaterials[zone] = [mat];
+      const rug = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(1.55, 1.55, 0.035, 64), mat));
+      rug.scale.z = 0.54;
+      rug.position.set(-0.06, 0.035, 0.82);
+      return tagZone(rug, zone);
+    }
+
+    function addLamp() {
+      const zone = "lamp";
+      const group = new THREE.Group();
+      const shadeMat = makeMat(activeProduct(zone).color, 0.55);
+      zoneMaterials[zone] = [shadeMat];
+      const stem = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 1.45, 16), makeMat("#252d2b", 0.45)));
+      stem.position.set(0, 0.82, 0);
+      const shade = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 0.28, 32), shadeMat));
+      shade.position.set(0, 1.55, 0);
+      const base = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.25, 0.06, 32), makeMat("#252d2b", 0.48)));
+      base.position.set(0, 0.06, 0);
+      group.add(stem, shade, base);
+      group.position.set(2.65, 0, -0.3);
+      return tagZone(group, zone);
+    }
+
+    function addPlant() {
+      const zone = "plant";
+      const group = new THREE.Group();
+      const leafMat = makeMat(activeProduct(zone).color, 0.82);
+      zoneMaterials[zone] = [leafMat];
+      const pot = setShadow(new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.18, 0.42, 24), makeMat("#a86b4d", 0.82)));
+      pot.position.set(0, 0.22, 0);
+      group.add(pot);
+      [-0.32, -0.1, 0.14, 0.34].forEach((x, index) => {
+        const leaf = setShadow(new THREE.Mesh(new THREE.SphereGeometry(0.2, 20, 12), leafMat));
+        leaf.scale.set(0.58, 1.25, 0.14);
+        leaf.position.set(x, 0.72 + index * 0.04, -0.02);
+        leaf.rotation.z = x * -1.9;
+        group.add(leaf);
+      });
+      group.position.set(-2.05, 0, 0.3);
+      return tagZone(group, zone);
+    }
+
+    scene.add(addRug(), addSofa(), addTable(), addConsole(), addChair(), addLamp(), addPlant());
+
+    function resize() {
+      const rect = roomCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      renderer.setSize(rect.width, rect.height, false);
+      camera.aspect = rect.width / rect.height;
+      camera.updateProjectionMatrix();
+    }
+
+    function setView(view) {
+      const views = {
+        front: [5.8, 4.4, 7.4],
+        left: [-6.5, 4.1, 4.6],
+        top: [0.2, 8.8, 0.65],
+      };
+      targetCamera = new THREE.Vector3(...views[view]);
+    }
+
+    function updateColors() {
+      Object.keys(zoneMaterials).forEach((zone) => {
+        zoneMaterials[zone].forEach((mat) => {
+          mat.color.set(activeProduct(zone).color);
+          mat.emissive = new THREE.Color(zone === currentOptionZone && !optionPanel.hidden ? "#1f2a24" : "#000000");
+          mat.emissiveIntensity = zone === currentOptionZone && !optionPanel.hidden ? 0.08 : 0;
+        });
+      });
+    }
+
+    roomCanvas.addEventListener("pointerdown", (event) => {
+      const rect = roomCanvas.getBoundingClientRect();
+      pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      pointer.y = -(((event.clientY - rect.top) / rect.height) * 2 - 1);
+      raycaster.setFromCamera(pointer, camera);
+      const hit = raycaster.intersectObjects(selectable, true).find((entry) => entry.object.userData.zone);
+      if (hit) showOptions(hit.object.userData.zone);
+    });
+
+    function animate() {
+      camera.position.lerp(targetCamera, 0.08);
+      camera.lookAt(targetLookAt);
+      renderer.render(scene, camera);
+      requestAnimationFrame(animate);
+    }
+
+    resize();
+    setView(roomStage.dataset.view || "front");
+    updateColors();
+    roomStage.classList.add("has-3d");
+    window.addEventListener("resize", resize);
+    requestAnimationFrame(animate);
+
+    room3d = { resize, setView, updateColors };
+  } catch (error) {
+    console.warn("3D room fallback active:", error);
+    roomStage.classList.remove("has-3d");
+  }
+}
 
 function activeProduct(zone) {
   return products[zone][selected[zone]];
@@ -177,6 +435,7 @@ function renderProducts() {
 
   cartTotal.textContent = currency.format(getTotal());
   renderBuyList();
+  if (room3d) room3d.updateColors();
 }
 
 function renderBuyList() {
@@ -246,6 +505,7 @@ function showOptions(zone, message) {
     })
     .join("");
   optionPanel.hidden = false;
+  if (room3d) room3d.updateColors();
 }
 
 function renderSwaps() {
@@ -294,6 +554,7 @@ function activateStep(name) {
   backStep.disabled = index === 0;
   nextStep.disabled = index === stepOrder.length - 1;
   nextStep.textContent = name === "design" ? "Generate" : name === "edit" ? "Buy" : "Next";
+  if (name === "edit" && room3d) requestAnimationFrame(room3d.resize);
   requestAnimationFrame(() => window.scrollTo({ top: 0, behavior: "smooth" }));
 }
 
@@ -370,6 +631,7 @@ roomStage.addEventListener("click", (event) => {
   if (viewButton) {
     roomStage.dataset.view = viewButton.dataset.view;
     document.querySelectorAll(".view-button").forEach((button) => button.classList.toggle("is-selected", button === viewButton));
+    if (room3d) room3d.setView(viewButton.dataset.view);
     return;
   }
 
@@ -388,9 +650,11 @@ closeOptions.addEventListener("click", () => {
   optionPanel.hidden = true;
   document.querySelectorAll("[data-zone]").forEach((item) => item.classList.remove("is-selected"));
   selectedItem.textContent = "Click furniture in the 3D room to change it.";
+  if (room3d) room3d.updateColors();
 });
 
 renderProducts();
 renderSwaps();
 writeBrief();
 activateStep("scan");
+initRoom3D();
